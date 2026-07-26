@@ -1,0 +1,556 @@
+Actúa como desarrollador senior full-stack. Necesito desarrollar una aplicación en Next.js 16.3 conectada a Supabase self-
+  hosted para un sistema de gestión de hostal.
+
+  Stack:
+  - Next.js 16.3 con App Router.
+  - TypeScript.
+  - Supabase self-hosted.
+  - Supabase Auth.
+  - Registro sin verificación de correo.
+  - React Hook Form.
+  - Zod.
+  - Server Components, Client Components y Server Actions según corresponda.
+  - Middleware o guards server-side para proteger rutas.
+  - No usar service_role key en frontend.
+
+  Variables públicas:
+  - NEXT_PUBLIC_SUPABASE_URL
+  - NEXT_PUBLIC_SUPABASE_ANON_KEY
+
+  Variables privadas de servidor:
+  - SUPABASE_SERVICE_ROLE_KEY
+  - WEBHOOK_RESERVAS_URL
+  - WEBHOOK_PAGOS_URL
+  - WEBHOOK_AUTH_EVENTS_URL
+
+  Configuración Supabase asumida:
+  - ENABLE_EMAIL_SIGNUP=true
+  - ENABLE_EMAIL_AUTOCONFIRM=true
+  - DISABLE_SIGNUP=false
+  - No se usarán notificaciones por correo.
+
+  Tablas existentes:
+  - usuarios
+  - habitaciones
+  - huespedes
+  - reservas
+  - tarifas
+  - transacciones
+  - cancelaciones
+  - comprobantes
+  - bloqueos_fechas
+  - estado_habitaciones
+  - log_estados_habitacion
+  - notificaciones
+  - configuracion_hostal
+  - audit_log
+
+  Roles:
+  - admin
+  - recepcionista
+  - limpieza
+  - cliente
+
+  Tabla public.usuarios:
+  - id uuid
+  - nombre varchar
+  - rol text
+  - activo boolean
+  - created_at timestamp
+  - must_change_password boolean default false
+
+  Si el campo must_change_password no existe, crear migración SQL para agregarlo:
+  ALTER TABLE public.usuarios
+  ADD COLUMN IF NOT EXISTS must_change_password boolean DEFAULT false NOT NULL;
+
+  Relaciones importantes:
+  - public.usuarios.id debe corresponder a auth.users.id.
+  - public.huespedes.usuario_id debe enlazar con public.usuarios.id.
+  - public.reservas.huesped_id enlaza con public.huespedes.id.
+  - public.reservas.habitacion_id enlaza con public.habitaciones.id.
+  - public.reservas.tarifa_id enlaza con public.tarifas.id.
+
+  Objetivo general:
+  Crear autenticación, panel administrativo, portal de cliente, CRUDs principales, creación de reservas por cliente y por
+  personal, creación de cuentas cliente por personal, restablecimiento de contraseña por recepcionista/admin y sistema de
+  eventos por webhook.
+
+  AUTENTICACIÓN
+
+  Requisitos:
+  1. Crear página /login.
+  2. Crear página /crear-cuenta.
+  3. Crear logout.
+  4. El registro del cliente debe funcionar sin verificación por correo.
+  5. Después de login o registro, redirigir según rol:
+     - admin, recepcionista, limpieza -> /admin
+     - cliente -> /app
+  6. El rol debe obtenerse desde public.usuarios, no confiar únicamente en metadatos JWT.
+  7. Si el usuario no tiene perfil en public.usuarios, manejarlo de forma controlada.
+  8. No exponer SUPABASE_SERVICE_ROLE_KEY en cliente.
+
+  Registro directo por cliente:
+  - Cliente ingresa:
+    - nombre
+    - email
+    - password
+    - teléfono opcional
+    - documento opcional
+  - Crear auth.users mediante Supabase Auth normal.
+  - Crear public.usuarios:
+    - id = auth.user.id
+    - nombre
+    - rol = cliente
+    - activo = true
+    - must_change_password = false
+  - Crear public.huespedes asociado:
+    - usuario_id = auth.user.id
+    - nombre_completo
+    - email
+    - telefono si existe
+    - documento si existe
+
+  Cambio obligatorio de contraseña:
+  - Si public.usuarios.must_change_password = true:
+    - redirigir a /app/cambiar-contrasena.
+    - bloquear el resto del portal cliente hasta completar el cambio.
+  - Al cambiar contraseña:
+    - actualizar contraseña en Supabase Auth.
+    - actualizar public.usuarios.must_change_password = false.
+
+  ÁREAS DE LA APLICACIÓN
+
+  1. Área administrativa:
+  Base route:
+  - /admin
+
+  Acceso:
+  - admin
+  - recepcionista
+  - limpieza, solo módulos permitidos
+
+  Rutas:
+  - /admin
+  - /admin/habitaciones
+  - /admin/huespedes
+  - /admin/clientes/nuevo
+  - /admin/reservas
+  - /admin/reservas/nueva
+  - /admin/tarifas
+  - /admin/transacciones
+  - /admin/cancelaciones
+  - /admin/comprobantes
+  - /admin/bloqueos
+  - /admin/estado-habitaciones
+  - /admin/notificaciones
+  - /admin/configuracion
+  - /admin/auditoria
+  - /admin/usuarios
+  - /admin/usuarios/[id]/reset-password
+
+  Permisos:
+  - admin:
+    - acceso total.
+    - puede gestionar usuarios, habitaciones, tarifas, configuración y auditoría.
+    - puede crear cuentas cliente.
+    - puede restablecer contraseñas.
+  - recepcionista:
+    - puede gestionar reservas, huéspedes, clientes, pagos, comprobantes, cancelaciones, bloqueos y estado de habitaciones.
+    - puede crear cuentas cliente.
+    - puede restablecer contraseña de clientes a su número de celular.
+    - no puede gestionar configuración crítica, auditoría ni roles administrativos.
+  - limpieza:
+    - puede ver habitaciones.
+    - puede actualizar estado de habitaciones.
+    - no puede ver huéspedes, pagos, usuarios ni datos sensibles.
+  - cliente:
+    - no puede entrar a /admin.
+
+  2. Área de cliente:
+  Base route:
+  - /app
+
+  Acceso:
+  - cliente autenticado
+
+  Rutas:
+  - /app
+  - /app/perfil
+  - /app/reservas
+  - /app/reservas/nueva
+  - /app/reservas/[id]
+  - /app/pagos
+  - /app/comprobantes
+  - /app/cancelaciones
+  - /app/notificaciones
+  - /app/cambiar-contrasena
+
+  Funcionalidad:
+  - Ver y editar su perfil.
+  - Ver habitaciones disponibles.
+  - Crear reserva propia.
+  - Ver sus propias reservas.
+  - Ver detalle de reserva propia.
+  - Registrar pago o subir comprobante.
+  - Ver sus comprobantes.
+  - Solicitar cancelación.
+  - Ver notificaciones internas.
+  - Cambiar contraseña si must_change_password = true.
+  - No puede ver ni modificar datos de otros clientes.
+
+  RESERVAS
+
+  Regla central:
+  Tanto el cliente como admin/recepcionista pueden reservar habitaciones.
+
+  Flujo A: cliente se registra y reserva
+  - Cliente crea cuenta en /crear-cuenta.
+  - Inicia sesión automáticamente o se le redirige a login.
+  - Entra a /app/reservas/nueva.
+  - Crea reserva asociada a su propio public.huespedes.
+  - No puede seleccionar otro cliente.
+
+  Flujo B: admin/recepcionista crea reserva para cliente existente
+  - Desde /admin/reservas/nueva.
+  - Buscar cliente por:
+    - nombre
+    - email
+    - teléfono
+    - número de documento
+  - Si existe, seleccionar huésped.
+  - Crear reserva con huesped_id existente.
+  - No duplicar auth.users ni public.huespedes.
+
+  Flujo C: admin/recepcionista crea reserva para cliente nuevo
+  - Desde /admin/reservas/nueva o /admin/clientes/nuevo.
+  - El personal ingresa:
+    - nombre completo
+    - email
+    - teléfono obligatorio
+    - tipo_documento
+    - numero_documento
+    - país si aplica
+    - datos de reserva
+  - El sistema crea cuenta Auth usando:
+    - email = email ingresado
+    - password inicial = número de celular normalizado
+  - Crear public.usuarios:
+    - id = auth.user.id
+    - nombre = nombre completo
+    - rol = cliente
+    - activo = true
+    - must_change_password = true
+  - Crear public.huespedes:
+    - usuario_id = auth.user.id
+    - nombre_completo
+    - email
+    - telefono
+    - tipo_documento
+    - numero_documento
+  - Crear reserva asociada al huésped.
+  - Mostrar al personal una confirmación:
+    - "Cuenta creada. Contraseña inicial: número de celular del cliente."
+  - No enviar contraseña por correo.
+  - Registrar evento en audit_log.
+
+  Flujo D: cliente existente reserva por su cuenta
+  - Desde /app/reservas/nueva.
+  - Usar el huésped asociado a auth.uid().
+  - Crear reserva solo para sí mismo.
+
+  Validaciones de reservas:
+  - No permitir reserva si la habitación está bloqueada.
+  - No permitir reserva si la habitación ya está ocupada o reservada para el rango de fechas.
+  - fecha_salida debe ser mayor que fecha_ingreso.
+  - num_noches debe calcularse o validarse.
+  - precio_total debe calcularse según tarifa.
+  - El cliente solo puede crear reservas propias.
+  - Admin/recepcionista pueden crear reservas para cualquier huésped.
+
+  CREACIÓN DE CUENTAS POR PERSONAL
+
+  Implementar acción segura:
+  - createClientAccountByStaff
+
+  Debe:
+  1. Verificar sesión.
+  2. Verificar rol admin o recepcionista.
+  3. Validar email y teléfono.
+  4. Normalizar teléfono.
+  5. Revisar si ya existe usuario/huesped por email, teléfono o documento.
+  6. Si no existe, crear auth user con Supabase Admin API usando service_role en servidor.
+  7. Crear public.usuarios.
+  8. Crear public.huespedes.
+  9. Marcar must_change_password = true.
+  10. Emitir evento interno/webhook.
+  11. Registrar audit_log.
+
+  Importante:
+  - Esta operación debe estar en server action o route handler.
+  - Nunca en componente cliente.
+  - Nunca usar SUPABASE_SERVICE_ROLE_KEY en navegador.
+
+  RESTABLECER CONTRASEÑA
+
+  Implementar:
+  - resetClientPasswordToPhone
+
+  Ruta:
+  - /admin/usuarios/[id]/reset-password
+
+  Reglas:
+  - Solo admin o recepcionista.
+  - Solo para usuarios con rol cliente.
+  - Nueva contraseña = teléfono actual del huésped normalizado.
+  - Actualizar contraseña con Supabase Admin API en servidor.
+  - Setear public.usuarios.must_change_password = true.
+  - Registrar audit_log.
+  - Emitir evento webhook.
+  - Mostrar confirmación al personal:
+    - "Contraseña restablecida al número de celular del cliente."
+
+  CRUD ADMINISTRATIVO
+
+  Implementar CRUD completo para:
+  - habitaciones
+  - huespedes
+  - reservas
+  - tarifas, solo admin
+  - bloqueos_fechas
+  - estado_habitaciones
+  - transacciones
+  - comprobantes
+  - cancelaciones
+
+  Implementar solo lectura o gestión limitada:
+  - audit_log: solo admin, lectura.
+  - configuracion_hostal: admin.
+  - usuarios: admin gestión completa, recepcionista solo clientes.
+
+  CRUD CLIENTE
+
+  Implementar:
+  - Perfil propio.
+  - Reservas propias.
+  - Nueva reserva propia.
+  - Pagos propios.
+  - Comprobantes propios.
+  - Cancelaciones propias.
+  - Notificaciones propias.
+
+  NOTIFICACIONES Y WEBHOOKS
+
+  No usar email para notificaciones operativas.
+
+  Usar:
+  - tabla public.notificaciones para notificaciones internas.
+  - webhooks para integraciones externas.
+
+  Eventos requeridos:
+  - reserva.creada
+  - reserva.confirmada
+  - reserva.cancelada
+  - pago.registrado
+  - pago.aprobado
+  - pago.rechazado
+  - habitacion.estado_actualizado
+  - cliente.cuenta_creada_por_personal
+  - cliente.password_restablecido
+
+  Crear helpers:
+  - lib/notifications/emit-event.ts
+  - lib/webhooks/dispatch.ts
+
+  Variables webhook:
+  - WEBHOOK_RESERVAS_URL
+  - WEBHOOK_PAGOS_URL
+  - WEBHOOK_AUTH_EVENTS_URL
+
+  Reglas:
+  - Si falla el webhook, no romper la operación principal.
+  - Guardar evento como pendiente o registrar error.
+  - Registrar eventos importantes en audit_log.
+  - No enviar contraseñas por correo.
+  - No enviar contraseña completa en webhook salvo que se indique explícitamente; por defecto solo enviar metadata del evento.
+
+  SEGURIDAD Y RLS
+
+  Requisitos:
+  - Proteger rutas en servidor.
+  - Validar rol en servidor antes de operaciones críticas.
+  - No confiar solo en UI.
+  - No usar service_role en frontend.
+  - Clientes solo acceden a datos propios.
+  - Admin/recepcionista pueden operar datos de clientes según permisos.
+  - Limpieza no puede acceder a datos sensibles.
+  - Toda acción crítica debe registrar audit_log.
+
+  Revisar o proponer políticas RLS para:
+  - usuarios
+  - huespedes
+  - reservas
+  - transacciones
+  - comprobantes
+  - cancelaciones
+  - habitaciones
+  - tarifas
+  - bloqueos_fechas
+  - estado_habitaciones
+  - audit_log
+  - notificaciones
+
+  Si una operación requiere service_role por ser administrativa, ejecutarla solo en servidor y validar rol antes.
+
+  PROTECCIÓN DE RUTAS
+
+  Implementar:
+  - middleware.ts o guards server-side.
+  - lib/auth/get-current-user.ts
+  - lib/auth/require-role.ts
+  - lib/auth/redirect-by-role.ts
+  - lib/permissions.ts
+
+  Reglas:
+  - Sin sesión -> /login.
+  - Usuario autenticado en /login o /crear-cuenta -> redirigir según rol.
+  - cliente intentando /admin -> redirigir a /app.
+  - limpieza intentando módulo restringido -> 403.
+  - must_change_password = true -> solo permitir /app/cambiar-contrasena y logout.
+  - usuario inactivo -> bloquear sesión o mostrar pantalla de cuenta desactivada.
+
+  ESTRUCTURA SUGERIDA
+
+  Supabase:
+  - lib/supabase/client.ts
+  - lib/supabase/server.ts
+  - lib/supabase/admin.ts
+
+  Auth:
+  - lib/auth/get-current-user.ts
+  - lib/auth/require-role.ts
+  - lib/auth/redirect-by-role.ts
+  - lib/permissions.ts
+
+  Notifications:
+  - lib/notifications/emit-event.ts
+  - lib/webhooks/dispatch.ts
+
+  Actions:
+  - app/actions/auth.ts
+  - app/actions/clientes.ts
+  - app/actions/reservas.ts
+  - app/actions/password.ts
+  - app/actions/notificaciones.ts
+
+  Páginas públicas:
+  - app/login/page.tsx
+  - app/crear-cuenta/page.tsx
+
+  Admin:
+  - app/admin/layout.tsx
+  - app/admin/page.tsx
+  - app/admin/habitaciones/page.tsx
+  - app/admin/huespedes/page.tsx
+  - app/admin/clientes/nuevo/page.tsx
+  - app/admin/reservas/page.tsx
+  - app/admin/reservas/nueva/page.tsx
+  - app/admin/tarifas/page.tsx
+  - app/admin/transacciones/page.tsx
+  - app/admin/cancelaciones/page.tsx
+  - app/admin/comprobantes/page.tsx
+  - app/admin/bloqueos/page.tsx
+  - app/admin/estado-habitaciones/page.tsx
+  - app/admin/notificaciones/page.tsx
+  - app/admin/configuracion/page.tsx
+  - app/admin/auditoria/page.tsx
+  - app/admin/usuarios/page.tsx
+  - app/admin/usuarios/[id]/reset-password/page.tsx
+
+  Cliente:
+  - app/app/layout.tsx
+  - app/app/page.tsx
+  - app/app/perfil/page.tsx
+  - app/app/reservas/page.tsx
+  - app/app/reservas/nueva/page.tsx
+  - app/app/reservas/[id]/page.tsx
+  - app/app/pagos/page.tsx
+  - app/app/comprobantes/page.tsx
+  - app/app/cancelaciones/page.tsx
+  - app/app/notificaciones/page.tsx
+  - app/app/cambiar-contrasena/page.tsx
+
+  Componentes:
+  - components/auth/LoginForm.tsx
+  - components/auth/SignupForm.tsx
+  - components/admin/AdminSidebar.tsx
+  - components/app/UserNav.tsx
+  - components/crud/DataTable.tsx
+  - components/crud/DeleteButton.tsx
+  - components/forms/HabitacionForm.tsx
+  - components/forms/HuespedForm.tsx
+  - components/forms/ReservaForm.tsx
+  - components/forms/TarifaForm.tsx
+  - components/forms/PagoForm.tsx
+  - components/forms/ClienteStaffForm.tsx
+  - components/forms/ChangePasswordForm.tsx
+
+  VALIDACIONES
+
+  Usar Zod para:
+  - login
+  - signup
+  - crear cliente por personal
+  - crear reserva cliente
+  - crear reserva staff
+  - reset password
+  - cambiar contraseña
+  - CRUDs principales
+
+  Normalización:
+  - Normalizar teléfono antes de usarlo como contraseña inicial o reset.
+  - Validar email único.
+  - Validar documento único si aplica.
+  - Evitar duplicados de huésped.
+
+  UX
+
+  Admin:
+  - Sidebar con módulos según rol.
+  - Tablas con búsqueda, filtros y acciones.
+  - Formulario de reserva debe permitir:
+    - buscar cliente existente
+    - crear cliente nuevo
+    - seleccionar habitación
+    - seleccionar fechas
+    - calcular precio
+    - confirmar reserva
+
+  Cliente:
+  - Navegación simple.
+  - Dashboard con próximas reservas.
+  - Flujo claro para nueva reserva.
+  - Pantalla obligatoria de cambio de contraseña cuando aplique.
+
+  ENTREGA ESPERADA
+
+  Entregar:
+  1. Código completo por archivo.
+  2. Comandos de instalación.
+  3. Variables .env.local necesarias.
+  4. Migración SQL para must_change_password si hace falta.
+  5. Implementación de clientes Supabase:
+     - browser
+     - server
+     - admin server-only
+  6. Implementación de auth.
+  7. Implementación de guards por rol.
+  8. Implementación de panel admin.
+  9. Implementación de portal cliente.
+  10. CRUD inicial funcional para habitaciones, huéspedes y reservas.
+  11. Flujo funcional de reserva por cliente.
+  12. Flujo funcional de reserva por admin/recepcionista para cliente nuevo y existente.
+  13. Flujo funcional de restablecer contraseña a teléfono.
+  14. Sistema base de eventos/notificaciones/webhooks.
+  15. Explicación breve de cómo probar cada flujo.
+  16. Advertencias de seguridad relevantes.
+

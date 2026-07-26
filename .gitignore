@@ -1,0 +1,65 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Local Docker/Supabase runtime data
+volumes/db/data/
+volumes/storage/
+!volumes/logs/
+!volumes/logs/vector.yml
+volumes/logs/*.log
+
+# Generated database dumps and backups
+*.dump
+*.backup
+*.bak
+*.sql.gz
+*.sql.zip
+backup/
+backups/
+respaldo*.sql
+
+# Keep seed/init SQL and source snippets tracked
+!volumes/db/init/
+!volumes/db/init/**
+!volumes/snippets/
+!volumes/snippets/**
+
+# Logs
+*.log
+/logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Runtime/cache files
+*.pid
+*.seed
+*.pid.lock
+.cache/
+.tmp/
+tmp/
+temp/
+
+# Dependencies and build artifacts, in case functions/tools add them
+node_modules/
+dist/
+build/
+.next/
+out/
+coverage/
+
+# Editor/OS files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Local overrides
+docker-compose.override.yml
+*.local
